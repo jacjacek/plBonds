@@ -3,8 +3,8 @@
 // Wynik (w $GITHUB_OUTPUT, jeśli jest ustawiony, i na stdout):
 //   status=unchanged  dane są aktualne, nic nie zmieniono
 //   status=pending    na stronie nie ma jeszcze oferty na bieżący miesiąc
-//   status=updated    zmieniły się tylko rutynowe pola (serie, daty, stawki) — można wdrożyć automatycznie
-//   status=review     zmiana wymaga przejrzenia przez człowieka (marża, opłata, cena, duży skok stawki…)
+//   status=updated    nowa oferta zapisana; nietypowe zmiany (marża, opłata, cena, duży skok stawki…)
+//                     są wypisane w podsumowaniu jako uwagi (notes=<liczba>)
 // Podsumowanie w Markdown trafia do pliku $OFFER_SUMMARY (domyślnie offer-summary.md).
 // Błąd parsowania kończy skrypt kodem 1 i nie zmienia plików.
 //
@@ -24,7 +24,7 @@ const summaryFile = process.env.OFFER_SUMMARY ?? "offer-summary.md"
 
 const MONTHS = ["styczeń", "luty", "marzec", "kwiecień", "maj", "czerwiec", "lipiec", "sierpień", "wrzesień", "październik", "listopad", "grudzień"]
 const MONTHS_GENITIVE = ["stycznia", "lutego", "marca", "kwietnia", "maja", "czerwca", "lipca", "sierpnia", "września", "października", "listopada", "grudnia"]
-// Największa zmiana stawki początkowej (p.p.), którą wdrażamy bez przeglądu.
+// Zmiana stawki początkowej (p.p.), powyżej której podsumowanie zwraca na nią uwagę.
 const MAX_AUTO_RATE_CHANGE = 1
 
 class ParseError extends Error {}
@@ -33,6 +33,7 @@ const fail = (message) => { throw new ParseError(message) }
 const num = (text) => Number(text.replace(",", "."))
 const pl = (value) => value.toLocaleString("pl-PL", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const isoFromPl = (date) => date.split(".").reverse().join("-")
+const plDate = (iso) => iso.split("-").reverse().join(".")
 const warsawToday = () => {
   const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Warsaw", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date())
   const get = (type) => parts.find((part) => part.type === type).value
@@ -234,13 +235,13 @@ async function main() {
       await writeFile(DATA_FILE, `${JSON.stringify(nextData, null, 2)}\n`)
       await writeFile(README_FILE, readme)
     }
-    outcome = result(review.length ? "review" : "updated", { label: offer.label, offer, review, changes })
+    outcome = result("updated", { label: offer.label, offer, review, changes })
   }
 
   const summary = renderSummary(outcome, data.offer)
   await writeFile(summaryFile, summary)
   if (process.env.GITHUB_OUTPUT) {
-    await appendFile(process.env.GITHUB_OUTPUT, `status=${outcome.status}\nmonth=${outcome.month}\nlabel=${outcome.label ?? ""}\n`)
+    await appendFile(process.env.GITHUB_OUTPUT, `status=${outcome.status}\nmonth=${outcome.month}\nlabel=${outcome.label ?? ""}\nnotes=${outcome.review?.length ?? 0}\n`)
   }
   console.log(summary)
   console.log(`status=${outcome.status}`)
@@ -249,16 +250,28 @@ async function main() {
 function renderSummary(outcome, oldOffer) {
   if (outcome.status === "pending" || outcome.status === "unchanged") return `${outcome.message}\n`
   const lines = [`### Oferta: ${oldOffer.label} → ${outcome.label}`, ""]
-  lines.push(`Sprzedaż ${outcome.offer.validFrom} – ${outcome.offer.validTo}, dane pobrane ${outcome.offer.verifiedAt} z ${SOURCE}/.`, "")
-  lines.push("| Typ | Seria | Oprocentowanie | Marża | Opłata | Zmienione pola |", "| --- | --- | ---: | ---: | ---: | --- |")
+  const newMonth = oldOffer.month !== outcome.offer.month
+  const rateChanges = outcome.changes.filter(({ old, next }) => old.interestRate !== next.interestRate)
+  lines.push(`**Powód:** ${newMonth
+    ? `Ministerstwo Finansów rozpoczęło sprzedaż obligacji na ${outcome.label} (${plDate(outcome.offer.validFrom)} – ${plDate(outcome.offer.validTo)}). Każdy typ ma nową serię, a serie z poprzedniego miesiąca nie są już sprzedawane.`
+    : `oferta na ${outcome.label} zmieniła się w trakcie miesiąca.`}${rateChanges.length
+    ? ` Zmieniło się oprocentowanie pierwszego okresu: ${rateChanges.map(({ next, old }) => `${next.name} ${pl(old.interestRate)}% → ${pl(next.interestRate)}%`).join(", ")}.`
+    : " Oprocentowanie, marże i opłaty są takie same jak w poprzedniej ofercie."}`, "")
+  lines.push(`Dane pobrane ${plDate(outcome.offer.verifiedAt)} z ${SOURCE}/ (strona główna i strony wszystkich serii).`, "")
+  lines.push("| Typ | Seria | Oprocentowanie | Marża | Opłata za wcześniejszy wykup |", "| --- | --- | ---: | ---: | ---: |")
   const arrow = (a, b, unit = "") => (a === b ? `${pl(b)}${unit}` : `${pl(a)}${unit} → **${pl(b)}${unit}**`)
-  for (const { name, old, next, changed } of outcome.changes) {
+  for (const { name, old, next } of outcome.changes) {
     const series = old.series === next.series ? next.series : `${old.series} → **${next.series}**`
-    const fields = changed.filter((key) => !["series", "interestRate", "margin", "penalty", "withdrawalFee"].includes(key))
-    lines.push(`| ${name} | ${series} | ${arrow(old.interestRate, next.interestRate, "%")} | ${arrow(old.margin, next.margin, " p.p.")} | ${arrow(old.penalty, next.penalty, " zł")} | ${fields.join(", ") || "—"} |`)
+    lines.push(`| ${name} | ${series} | ${arrow(old.interestRate, next.interestRate, "%")} | ${arrow(old.margin, next.margin, " p.p.")} | ${arrow(old.penalty, next.penalty, " zł")} |`)
   }
+  const ots = outcome.changes.find(({ next, changed }) => changed.includes("maturityInterest") && next.maturityInterest !== undefined)
+  if (ots) {
+    const days = daysBetween(...ots.next.interestPeriod.split(" – ").map(isoFromPl))
+    lines.push("", `OTS: odsetki za cały okres ${ots.old.maturityInterest !== undefined ? `${pl(ots.old.maturityInterest)} → ` : ""}**${pl(ots.next.maturityInterest)} zł** na obligację (okres ${ots.next.interestPeriod}, ${days} dni). Kalkulator liczy je z tej oficjalnej kwoty.`)
+  }
+  lines.push("", "Kody serii, okresy oprocentowania i linki do listów emisyjnych zaktualizowano dla wszystkich typów.")
   if (outcome.review.length) {
-    lines.push("", "#### Wymaga przejrzenia", "", ...outcome.review.map((item) => `- ${item}`))
+    lines.push("", "#### Zmiany warunków — warto zerknąć", "", ...outcome.review.map((item) => `- ${item}`))
   }
   return `${lines.join("\n")}\n`
 }

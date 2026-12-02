@@ -92,9 +92,9 @@ Workflow **Update offer** (`.github/workflows/offer.yml`) działa 1.–3. dnia m
 
 1. `pnpm update:offer` (`scripts/update-offer.mjs`) pobiera stronę główną i strony wszystkich serii z obligacjeskarbowe.pl, odczytuje serie, stawki, marże, opłaty, ceny, okresy, odsetki OTS i linki do listów emisyjnych, sprawdza ich spójność i aktualizuje `data/bonds.json` oraz tabelę oferty w tym pliku.
 2. Z nowymi danymi uruchamia pełną weryfikację: testy, typecheck, lint, build, testy przeglądarkowe i `pnpm check:offer`.
-3. Jeśli zmieniły się tylko serie, daty i stawki (o najwyżej 1 p.p.), wypycha commit na `main`. Cloudflare Pages wdraża go automatycznie. Workflow czeka na wdrożenie, sprawdza, że https://bonds.walasek.xyz/ pokazuje nowe serie, uruchamia na produkcji testy przeglądarkowe i zakłada issue z podsumowaniem zmian (GitHub wysyła je mailem).
-4. Zmiana marży, opłaty, ceny, nazwy lub typu obligacji albo większy skok stawki nie trafia na produkcję automatycznie: workflow otwiera PR (lub issue z linkiem) do przejrzenia.
-5. Gdy oferta na nowy miesiąc nie pojawi się do 3. dnia, struktura strony się zmieni albo testy nie przejdą, workflow kończy się błędem, a GitHub wysyła o tym maila. Produkcja zostaje bez zmian.
+3. Wypycha commit na `main`, a Cloudflare Pages wdraża go automatycznie. Workflow czeka na wdrożenie, sprawdza, że produkcja (https://plbonds.pages.dev/ i https://bonds.walasek.xyz/) pokazuje nowe serie, i uruchamia na niej testy przeglądarkowe.
+4. Na koniec zakłada jedno issue z podsumowaniem: co się zmieniło, z jakiego powodu i co zostało sprawdzone. GitHub wysyła je mailem. Nietypowe zmiany (marża, opłata, cena, duży skok stawki) są w podsumowaniu wyróżnione.
+5. Problemy z ofertą nie kończą workflow błędem. Gdy strony nie da się odczytać, testy nie przejdą albo oferta nie pojawi się do 3. dnia, produkcja zostaje bez zmian, a powód jest opisany w tym samym issue.
 
 Testy kalkulatora używają zamrożonej oferty z `tests/fixtures/`, a testy przeglądarkowe liczą oczekiwane wartości z bieżących danych, więc aktualizacja oferty nie wymaga zmian w testach. `PLAYWRIGHT_BASE_URL=https://bonds.walasek.xyz/ pnpm test:e2e` uruchamia testy przeglądarkowe na produkcji.
 
