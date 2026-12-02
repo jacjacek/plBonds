@@ -1,10 +1,19 @@
 import { test, expect } from "@playwright/test"
+import { BONDS, OFFER } from "../../lib/bonds"
+import { calculateReturn } from "../../lib/calculator"
 
-test("amount updates results, comma decimals work, whole bonds and details reconcile", async ({ page }) => {
+// Expected values come from the engine and the live offer, so monthly data updates keep these tests valid.
+const otsBond = BONDS.find((bond) => bond.name === "OTS")!
+const otsResult = (investment: number) => calculateReturn(otsBond, {
+  investment, months: 12, inflation: 2.5, nbpRate: 4, autoReinvest: false, purchaseDate: OFFER.validFrom,
+})
+const money = (value: number) => new Intl.NumberFormat("pl-PL", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value)
+
+test("amount updates results, comma decimals work, whole bonds and details reconcile", async ({ page, baseURL }) => {
   const errors: string[] = []
   page.on("pageerror", (error) => errors.push(error.message))
   page.on("response", (response) => {
-    if (response.url().startsWith("http://127.0.0.1:3000") && response.status() >= 400) errors.push(`${response.status()} ${response.url()}`)
+    if (response.url().startsWith(new URL(baseURL!).origin) && response.status() >= 400) errors.push(`${response.status()} ${response.url()}`)
   })
   await page.goto("/")
   await expect(page.locator("html")).toHaveAttribute("lang", "pl")
@@ -20,15 +29,15 @@ test("amount updates results, comma decimals work, whole bonds and details recon
     expect(await link.getAttribute("href")).toMatch(/^https:\/\/www\.obligacjeskarbowe\.pl\/oferta-obligacji\//)
   }
   const ots = page.getByTestId("bond-OTS")
-  await expect(ots.getByTestId("profit")).toContainText("405,00")
+  await expect(ots.getByTestId("profit")).toContainText(money(otsResult(100_000).profit))
   await page.screenshot({ path: `test-results/default-${test.info().project.name}.png`, fullPage: true })
   const amount = page.getByLabel("Kwota inwestycji (PLN)")
   await amount.fill("199,99")
   await amount.press("Enter")
-  await expect(ots.getByTestId("profit")).toContainText("0,40")
+  await expect(ots.getByTestId("profit")).toContainText(money(otsResult(199.99).profit))
   await expect(page.locator(".outcome-profit")).toHaveText(await page.locator(".bond-row.leading-result").getByTestId("profit").innerText())
   await ots.locator("summary").click()
-  await expect(ots.getByTestId("breakdown")).toContainText("200,39")
+  await expect(ots.getByTestId("breakdown")).toContainText(money(otsResult(199.99).totalValue))
   await expect(ots.getByTestId("breakdown")).toContainText("1 szt.")
   await page.locator(".advanced-settings > summary").click()
   const familySwitch = page.getByRole("switch", { name: "Uwzględnij obligacje rodzinne" })
@@ -81,7 +90,7 @@ test("horizon, inflation, NBP assumptions and reinvestment change results", asyn
 })
 
 test("expired offer displays an archive warning in the exported static site", async ({ page }) => {
-  await page.clock.setFixedTime(new Date("2026-12-05T12:00:00Z"))
+  await page.clock.setFixedTime(new Date(new Date(`${OFFER.validTo}T12:00:00Z`).getTime() + 5 * 24 * 60 * 60_000))
   await page.goto("/")
   await expect(page.getByRole("status")).toContainText("Ta oferta jest archiwalna")
 })

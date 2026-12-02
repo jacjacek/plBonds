@@ -64,7 +64,7 @@ function roundReturn(bond: Bond, count: number, months: number, date: Date, inpu
   }
 
   if (bond.loseInterestOnEarlyWithdrawal) {
-    if (!early) pay(100 * bond.interestRate / 100 * bond.maturityMonths / 12, 0, true)
+    if (!early) pay(bond.maturityInterest ?? 100 * bond.interestRate / 100 * bond.maturityMonths / 12, 0, true)
   } else if (bond.basedOnNBP) {
     // The last coupon is settled with redemption. Earlier coupons stay in cash.
     for (let month = 0; month < months; month++) {

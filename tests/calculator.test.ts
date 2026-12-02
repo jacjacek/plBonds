@@ -1,7 +1,11 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { BONDS, OFFER, isOfferCurrent } from "../lib/bonds"
+import { BONDS as LIVE_BONDS, OFFER, isOfferCurrent, type Bond } from "../lib/bonds"
 import { addMonths, calculateReturn, type CalculationInput } from "../lib/calculator"
+// Engine tests use a frozen offer so that monthly data updates never change expected values.
+import fixture from "./fixtures/offer-2026-11.json"
+
+const BONDS: readonly Bond[] = fixture.bonds
 
 const defaults: CalculationInput = {
   investment: 100, months: 12, inflation: 2.5, nbpRate: 4,
@@ -151,15 +155,37 @@ test("zero horizon and sub-nominal capital stay in cash; invalid inputs fail cle
   }
 })
 
-test("the dated offer has eight distinct, correctly linked issues", () => {
-  assert.equal(BONDS.length, 8)
-  assert.equal(new Set(BONDS.map((item) => item.series)).size, 8)
-  for (const item of BONDS) {
+test("OTS uses the official per-bond interest from the offer when it is published", () => {
+  const ots = { ...bond("OTS"), maturityInterest: 0.49 }
+  const result = calculateReturn(ots, { ...defaults, investment: 100_000, months: 3 })
+  assert.equal(result.grossInterest, 490)
+  assert.equal(result.tax, 93.1)
+  assert.equal(calculateReturn(ots, { ...defaults, months: 2 }).totalValue, 100)
+})
+
+test("the live offer has eight distinct, correctly linked issues", () => {
+  assert.equal(LIVE_BONDS.length, 8)
+  assert.deepEqual(LIVE_BONDS.map((item) => item.name).sort(), ["COI", "DOR", "EDO", "OTS", "ROD", "ROR", "ROS", "TOS"])
+  assert.equal(new Set(LIVE_BONDS.map((item) => item.series)).size, 8)
+  for (const item of LIVE_BONDS) {
+    assert.match(item.series, new RegExp(`^${item.name}\\d{4}$`))
     assert.ok(item.detailsUrl.endsWith(`/${item.series.toLowerCase()}/`))
+    assert.match(item.emissionLetterUrl ?? "", /^https:\/\/www\.obligacjeskarbowe\.pl\/.+\.pdf$/)
     assert.equal(item.purchasePrice, 100)
     assert.equal(item.earlyWithdrawalPossible, true)
+    assert.ok(item.interestRate > 0 && item.interestRate < 20)
+    assert.ok(item.margin >= 0 && item.margin < 10)
   }
   assert.equal(OFFER.month, OFFER.validFrom.slice(0, 7))
-  assert.equal(isOfferCurrent(new Date("2026-10-31T23:30:00Z")), true)
-  assert.equal(isOfferCurrent(new Date("2026-12-01T00:00:00Z")), false)
+  assert.equal(OFFER.month, OFFER.validTo.slice(0, 7))
+})
+
+test("offer freshness follows the Warsaw calendar month", () => {
+  // Midnight in Warsaw is 22:00 or 23:00 UTC of the previous day.
+  const start = new Date(`${OFFER.validFrom}T00:00:00Z`)
+  const end = new Date(`${OFFER.validTo}T00:00:00Z`)
+  assert.equal(isOfferCurrent(new Date(start.getTime() + 60 * 60_000)), true)
+  assert.equal(isOfferCurrent(new Date(start.getTime() - 3 * 60 * 60_000)), false)
+  assert.equal(isOfferCurrent(new Date(end.getTime() + 20 * 60 * 60_000)), true)
+  assert.equal(isOfferCurrent(new Date(end.getTime() + 24 * 60 * 60_000)), false)
 })

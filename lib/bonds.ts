@@ -28,6 +28,8 @@ export interface Bond {
   buyUrl: string
   familyOnly: boolean
   emissionLetterUrl?: string
+  /** Official gross interest per bond paid at maturity (OTS), from the issuer's page. */
+  maturityInterest?: number
 }
 
 export const OFFER = data.offer
