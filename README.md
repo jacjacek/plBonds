@@ -26,7 +26,7 @@ Analityka Vercel jest domyślnie wyłączona. Można ją włączyć zmienną `NE
 
 ## Oferta
 
-Dane zweryfikowano **1 listopada 2026 r.**, dla sprzedaży **1–30 listopada 2026 r.**, w [oficjalnym serwisie](https://www.obligacjeskarbowe.pl/). Dane i linki do listów emisyjnych są w `data/bonds.json`.
+Dane zweryfikowano **1 listopada 2026 r.**, dla sprzedaży **1–30 listopada 2026 r.**, w [oficjalnym serwisie](https://www.obligacjeskarbowe.pl/). Dane i linki do listów emisyjnych są w `data/bonds.json`. Co miesiąc aktualizuje je workflow `.github/workflows/offer.yml`.
 
 | Typ | Seria | Stawka początkowa rocznie | Kolejne okresy | Opłata za wcześniejszy wykup/szt. |
 | --- | --- | ---: | --- | ---: |
@@ -60,6 +60,8 @@ Silnik w `lib/calculator.ts` działa niezależnie od interfejsu:
 
 ### Przykłady kontrolne
 
+Dla oferty z listopada 2026 r. (zamrożonej w `tests/fixtures/offer-2026-11.json`, żeby comiesięczne aktualizacje nie zmieniały oczekiwań testów).
+
 | Zakup | Scenariusz | Wynik netto |
 | --- | --- | ---: |
 | 1 OTS po 100 zł | pełne 3 miesiące | 100,40 zł |
@@ -86,10 +88,14 @@ Testy zawierają przykłady kontrolne, opłaty w kolejnych okresach, ujemną inf
 
 ## Aktualizacja danych
 
-1. Sprawdź ofertę i list emisyjny każdej serii. Zmień `offer` oraz odpowiednie rekordy w `data/bonds.json`: serie, stawki, marże, opłaty, okresy, ceny, warunki i adresy źródeł.
-2. Zaktualizuj przykłady i oczekiwania testów dla nowej oferty. Uruchom weryfikację.
-3. Przebuduj stronę i opublikuj nowy `out/`.
+Workflow **Update offer** (`.github/workflows/offer.yml`) działa 1.–3. dnia miesiąca oraz na żądanie (Actions → Update offer → Run workflow):
 
-`pnpm check:offer` sprawdza miesiąc oferty w strefie Europe/Warsaw, bieżące serie i początkowe stawki na stronie źródłowej. Kończy się błędem przy nieaktualnych danych, zmianie struktury strony lub problemie sieciowym. Marże, opłaty i warunki nadal wymagają sprawdzenia listów emisyjnych. Skrypt nie nadpisuje danych automatycznie.
+1. `pnpm update:offer` (`scripts/update-offer.mjs`) pobiera stronę główną i strony wszystkich serii z obligacjeskarbowe.pl, odczytuje serie, stawki, marże, opłaty, ceny, okresy, odsetki OTS i linki do listów emisyjnych, sprawdza ich spójność i aktualizuje `data/bonds.json` oraz tabelę oferty w tym pliku.
+2. Z nowymi danymi uruchamia pełną weryfikację: testy, typecheck, lint, build, testy przeglądarkowe i `pnpm check:offer`.
+3. Jeśli zmieniły się tylko serie, daty i stawki (o najwyżej 1 p.p.), wypycha commit na `main`. Cloudflare Pages wdraża go automatycznie. Workflow czeka na wdrożenie, sprawdza, że https://bonds.walasek.xyz/ pokazuje nowe serie, uruchamia na produkcji testy przeglądarkowe i zakłada issue z podsumowaniem zmian (GitHub wysyła je mailem).
+4. Zmiana marży, opłaty, ceny, nazwy lub typu obligacji albo większy skok stawki nie trafia na produkcję automatycznie: workflow otwiera PR (lub issue z linkiem) do przejrzenia.
+5. Gdy oferta na nowy miesiąc nie pojawi się do 3. dnia, struktura strony się zmieni albo testy nie przejdą, workflow kończy się błędem, a GitHub wysyła o tym maila. Produkcja zostaje bez zmian.
 
-GitHub Actions sprawdza kod przy pushu i PR. Osobny workflow kontroluje ofertę 1. i 2. dnia miesiąca oraz na żądanie. Harmonogram zacznie działać po dodaniu workflow do domyślnej gałęzi repozytorium. Niezależnie od tego strona wyświetla ostrzeżenie po zmianie miesiąca, także bez ponownego wdrożenia.
+Testy kalkulatora używają zamrożonej oferty z `tests/fixtures/`, a testy przeglądarkowe liczą oczekiwane wartości z bieżących danych, więc aktualizacja oferty nie wymaga zmian w testach. `PLAYWRIGHT_BASE_URL=https://bonds.walasek.xyz/ pnpm test:e2e` uruchamia testy przeglądarkowe na produkcji.
+
+`pnpm check:offer` porównuje dane z bieżącą ofertą bez ich zmieniania. Niezależnie od workflow strona wyświetla ostrzeżenie po zmianie miesiąca, także bez ponownego wdrożenia.

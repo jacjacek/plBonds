@@ -1,16 +1,170 @@
-name: Check offer freshness
+name: Update offer
+# Co miesiąc pobiera nową ofertę z obligacjeskarbowe.pl, testuje aplikację z nowymi danymi,
+# wypycha zmianę na main (Cloudflare Pages wdraża ją sam), sprawdza produkcję
+# i zakłada issue z podsumowaniem (GitHub wysyła je mailem). Niecodzienne zmiany
+# (marża, opłata, cena, duży skok stawki) trafiają do PR zamiast na produkcję.
 on:
   schedule:
-    - cron: '0 7 1,2 * *'
+    # 1–3 dzień miesiąca, ok. 6:20/7:20 czasu polskiego. Kolejne uruchomienia po udanej aktualizacji nic nie robią.
+    - cron: '23 5 1-3 * *'
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
+  issues: write
+  pull-requests: write
+  checks: read
+concurrency:
+  group: offer-update
+  cancel-in-progress: false
+env:
+  SITE_URL: https://bonds.walasek.xyz/
+  OFFER_SUMMARY: ${{ github.workspace }}/../offer-summary.md
 jobs:
-  check:
+  update:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          ref: main
+      - uses: pnpm/action-setup@v6.1.0
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: 22
-      - run: node scripts/check-offer.mjs
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      - name: Fetch the current offer
+        id: offer
+        run: |
+          node scripts/update-offer.mjs
+          cat "$OFFER_SUMMARY" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Offer not published yet
+        if: steps.offer.outputs.status == 'pending'
+        run: |
+          # Strona zwykle publikuje ofertę 1. dnia miesiąca. Ostatnia zaplanowana próba kończy się błędem (i mailem).
+          if [ "${{ github.event_name }}" = schedule ] && [ "$(TZ=Europe/Warsaw date +%-d)" -ge 3 ]; then
+            echo "::error::$(cat "$OFFER_SUMMARY") Zaktualizuj ofertę ręcznie lub uruchom workflow ponownie później."
+            exit 1
+          fi
+          echo "::notice::$(cat "$OFFER_SUMMARY")"
+
+      - name: Verify the app with the new offer
+        if: steps.offer.outputs.status == 'updated' || steps.offer.outputs.status == 'review'
+        run: |
+          git diff --stat
+          pnpm test
+          pnpm typecheck
+          pnpm lint
+          pnpm build
+          pnpm exec playwright install --with-deps chromium
+          pnpm test:e2e
+          node scripts/check-offer.mjs
+
+      - name: Publish to main
+        id: publish
+        if: steps.offer.outputs.status == 'updated'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/bonds.json README.md
+          series=$(node -e 'console.log(require("./data/bonds.json").bonds.map((b) => b.series).join(", "))')
+          git commit -m "Oferta ${{ steps.offer.outputs.label }}: $series" -m "Automatyczna aktualizacja z https://www.obligacjeskarbowe.pl/ (workflow Update offer)."
+          git push origin HEAD:main
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Wait for the Cloudflare Pages deployment
+        if: steps.publish.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.publish.outputs.sha }}
+        run: |
+          for attempt in $(seq 1 60); do
+            state=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/check-runs" \
+              --jq '[.check_runs[] | select(.app.slug == "cloudflare-workers-and-pages")][0] | "\(.status) \(.conclusion)"')
+            echo "Cloudflare Pages: $state"
+            case "$state" in
+              "completed success") break ;;
+              completed*) echo "::error::Wdrożenie Cloudflare Pages nie powiodło się ($state)."; exit 1 ;;
+            esac
+            [ "$attempt" = 60 ] && { echo "::error::Cloudflare Pages nie wdrożył $SHA w ciągu 20 minut."; exit 1; }
+            sleep 20
+          done
+          # Poczekaj, aż produkcja (za CDN) serwuje nowe serie.
+          series=$(node -e 'console.log(require("./data/bonds.json").bonds.map((b) => b.series).join(" "))')
+          for attempt in $(seq 1 30); do
+            html=$(curl -fsSL "${SITE_URL}?v=$SHA" || true)
+            missing=""
+            for s in $series; do grep -q "$s" <<< "$html" || missing="$missing $s"; done
+            [ -z "$missing" ] && { echo "Produkcja serwuje wszystkie serie: $series"; exit 0; }
+            echo "Na produkcji brakuje jeszcze:$missing"
+            sleep 20
+          done
+          echo "::error::Po 10 minutach produkcja ($SITE_URL) nadal nie pokazuje serii:$missing"
+          exit 1
+
+      - name: Test production
+        if: steps.publish.outcome == 'success'
+        run: PLAYWRIGHT_BASE_URL="$SITE_URL" pnpm test:e2e
+
+      - name: Report the deployment
+        if: steps.publish.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.publish.outputs.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          {
+            echo "@${{ github.repository_owner }} oferta **${{ steps.offer.outputs.label }}** jest już na produkcji: $SITE_URL"
+            echo
+            cat "$OFFER_SUMMARY"
+            echo
+            echo "#### Sprawdzone"
+            echo "- przed wdrożeniem: testy kalkulatora, typecheck, lint, build, testy przeglądarkowe (desktop i telefon), zgodność serii i stawek z obligacjeskarbowe.pl"
+            echo "- po wdrożeniu: Cloudflare Pages zbudował ${SHA:0:7}, produkcja pokazuje nowe serie, testy przeglądarkowe przeszły na $SITE_URL"
+            echo
+            echo "Commit: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$SHA · przebieg: $RUN_URL"
+            echo
+            echo "Marże i opłaty są odczytywane ze stron serii. Każda ich zmiana zatrzymałaby automatyczne wdrożenie. Szczegółowe warunki są w listach emisyjnych (linki w aplikacji)."
+          } > issue.md
+          gh api "repos/$GITHUB_REPOSITORY/issues" -f title="Oferta ${{ steps.offer.outputs.label }} wdrożona na produkcję" -F body=@issue.md --jq .html_url
+
+      - name: Propose the update for review
+        if: steps.offer.outputs.status == 'review'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          branch="offer/${{ steps.offer.outputs.month }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$branch"
+          git add data/bonds.json README.md
+          git commit -m "Oferta ${{ steps.offer.outputs.label }} (do przejrzenia)"
+          git push --force origin "$branch"
+          {
+            echo "@${{ github.repository_owner }} oferta **${{ steps.offer.outputs.label }}** zawiera zmiany, których nie wdrożyłem automatycznie. Produkcja nadal pokazuje poprzednią ofertę."
+            echo
+            cat "$OFFER_SUMMARY"
+            echo
+            echo "Testy z nowymi danymi przeszły. Sprawdź zmiany z listami emisyjnymi i zmerguj; Cloudflare Pages wdroży je po merge'u."
+            echo
+            echo "Przebieg: $RUN_URL"
+          } > body.md
+          title="Oferta ${{ steps.offer.outputs.label }} — wymaga przejrzenia"
+          if ! gh api "repos/$GITHUB_REPOSITORY/pulls" -f title="$title" -f head="$branch" -f base=main -F body=@body.md --jq .html_url; then
+            # Gdy Actions nie może tworzyć PR (ustawienie repozytorium), wystarczy issue z linkiem do porównania.
+            echo >> body.md
+            echo "Utwórz PR: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$branch?expand=1" >> body.md
+            gh api "repos/$GITHUB_REPOSITORY/issues" -f title="$title" -F body=@body.md --jq .html_url
+          fi
+
+      - uses: actions/upload-artifact@v7.0.2
+        if: failure()
+        with:
+          name: offer-update-results
+          path: |
+            test-results/
+            data/bonds.json
+          if-no-files-found: ignore
