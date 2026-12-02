@@ -18,6 +18,7 @@ concurrency:
   cancel-in-progress: false
 env:
   SITE_URL: https://bonds.walasek.xyz/
+  PAGES_URL: https://plbonds.pages.dev/
   OFFER_SUMMARY: ${{ github.workspace }}/../offer-summary.md
 jobs:
   update:
@@ -85,28 +86,25 @@ jobs:
               --jq '[.check_runs[] | select(.app.slug == "cloudflare-workers-and-pages")][0] | "\(.status) \(.conclusion)"')
             echo "Cloudflare Pages: $state"
             case "$state" in
-              "completed success") break ;;
+              "completed success") exit 0 ;;
               completed*) echo "::error::Wdrożenie Cloudflare Pages nie powiodło się ($state)."; exit 1 ;;
             esac
-            [ "$attempt" = 60 ] && { echo "::error::Cloudflare Pages nie wdrożył $SHA w ciągu 20 minut."; exit 1; }
             sleep 20
           done
-          # Poczekaj, aż produkcja (za CDN) serwuje nowe serie.
-          series=$(node -e 'console.log(require("./data/bonds.json").bonds.map((b) => b.series).join(" "))')
-          for attempt in $(seq 1 30); do
-            html=$(curl -fsSL "${SITE_URL}?v=$SHA" || true)
-            missing=""
-            for s in $series; do grep -q "$s" <<< "$html" || missing="$missing $s"; done
-            [ -z "$missing" ] && { echo "Produkcja serwuje wszystkie serie: $series"; exit 0; }
-            echo "Na produkcji brakuje jeszcze:$missing"
-            sleep 20
-          done
-          echo "::error::Po 10 minutach produkcja ($SITE_URL) nadal nie pokazuje serii:$missing"
+          echo "::error::Cloudflare Pages nie wdrożył $SHA w ciągu 20 minut."
           exit 1
 
+      - name: Check production serves the offer
+        id: production
+        # Po wdrożeniu, a przy ręcznym uruchomieniu bez zmian także jako kontrola produkcji.
+        if: steps.publish.outcome == 'success' || (steps.offer.outputs.status == 'unchanged' && github.event_name == 'workflow_dispatch')
+        run: node scripts/verify-production.mjs "$PAGES_URL" "$SITE_URL"
+
       - name: Test production
-        if: steps.publish.outcome == 'success'
-        run: PLAYWRIGHT_BASE_URL="$SITE_URL" pnpm test:e2e
+        if: steps.production.outcome == 'success'
+        run: |
+          pnpm exec playwright install --with-deps chromium
+          PLAYWRIGHT_BASE_URL="${{ steps.production.outputs.url }}" pnpm test:e2e
 
       - name: Report the deployment
         if: steps.publish.outcome == 'success'
@@ -122,7 +120,7 @@ jobs:
             echo
             echo "#### Sprawdzone"
             echo "- przed wdrożeniem: testy kalkulatora, typecheck, lint, build, testy przeglądarkowe (desktop i telefon), zgodność serii i stawek z obligacjeskarbowe.pl"
-            echo "- po wdrożeniu: Cloudflare Pages zbudował ${SHA:0:7}, produkcja pokazuje nowe serie, testy przeglądarkowe przeszły na $SITE_URL"
+            echo "- po wdrożeniu: Cloudflare Pages zbudował ${SHA:0:7}, produkcja pokazuje nowe serie, testy przeglądarkowe przeszły na ${{ steps.production.outputs.url }}"
             echo
             echo "Commit: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$SHA · przebieg: $RUN_URL"
             echo
