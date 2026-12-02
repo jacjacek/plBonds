@@ -26,18 +26,18 @@ Analityka Vercel jest domyślnie wyłączona. Można ją włączyć zmienną `NE
 
 ## Oferta
 
-Dane zweryfikowano **1 listopada 2026 r.**, dla sprzedaży **1–30 listopada 2026 r.**, w [oficjalnym serwisie](https://www.obligacjeskarbowe.pl/). Dane i linki do listów emisyjnych są w `data/bonds.json`. Co miesiąc aktualizuje je workflow `.github/workflows/offer.yml`.
+Dane zweryfikowano **2 grudnia 2026 r.**, dla sprzedaży **1–31 grudnia 2026 r.**, w [oficjalnym serwisie](https://www.obligacjeskarbowe.pl/). Dane i linki do listów emisyjnych są w `data/bonds.json`. Co miesiąc aktualizuje je workflow `.github/workflows/offer.yml`.
 
 | Typ | Seria | Stawka początkowa rocznie | Kolejne okresy | Opłata za wcześniejszy wykup/szt. |
 | --- | --- | ---: | --- | ---: |
-| OTS | OTS0227 | 2,00% | stała przez 3 miesiące | brak, utrata odsetek |
-| ROR | ROR1127 | 4,00% w 1. miesiącu | NBP + 0,00 p.p. | 0,50 zł |
-| DOR | DOR1128 | 4,15% w 1. miesiącu | NBP + 0,15 p.p. | 0,70 zł |
-| TOS | TOS1129 | 4,40% | stała przez 3 lata | 1,00 zł |
-| COI | COI1130 | 4,75% w 1. roku | inflacja + 1,50 p.p. | 2,00 zł |
-| ROS | ROS1132 | 5,00% w 1. roku | inflacja + 2,00 p.p. | 2,00 zł |
-| EDO | EDO1136 | 5,35% w 1. roku | inflacja + 2,00 p.p. | 3,00 zł |
-| ROD | ROD1138 | 5,60% w 1. roku | inflacja + 2,50 p.p. | 3,00 zł |
+| OTS | OTS0327 | 2,00% | stała przez 3 miesiące | brak, utrata odsetek |
+| ROR | ROR1227 | 4,00% w 1. miesiącu | NBP + 0,00 p.p. | 0,50 zł |
+| DOR | DOR1228 | 4,15% w 1. miesiącu | NBP + 0,15 p.p. | 0,70 zł |
+| TOS | TOS1229 | 4,40% | stała przez 3 lata | 1,00 zł |
+| COI | COI1230 | 4,75% w 1. roku | inflacja + 1,50 p.p. | 2,00 zł |
+| ROS | ROS1232 | 5,00% w 1. roku | inflacja + 2,00 p.p. | 2,00 zł |
+| EDO | EDO1236 | 5,35% w 1. roku | inflacja + 2,00 p.p. | 3,00 zł |
+| ROD | ROD1238 | 5,60% w 1. roku | inflacja + 2,50 p.p. | 3,00 zł |
 
 ## Zasady symulacji
 
